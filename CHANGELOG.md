@@ -1,5 +1,10 @@
 # Novità
 
+## Non rilasciata
+
+- **Upload oltre 1 Gbit/s**: l'app legge dall'interfaccia della sessione fino a 64 pacchetti alla volta invece di uno. Prima, oltre circa 1 Gbit/s, macOS scartava i pacchetti in coda e l'upload restava fermo a 1000 Mbit/s qualunque fosse l'adattatore.
+- Le statistiche a fine sessione riportano quanti pacchetti in media vengono letti per volta; all'avvio il Log riporta il buffer della sessione.
+
 ## 0.3.1 — 11 novembre 2026
 
 - **PPPoE su più core**: il traffico della sessione è diviso per connessione su più thread per direzione (4 sui Mac con almeno 5 core ad alte prestazioni), così nessun thread dell'app fa da collo di bottiglia sulle linee a 2,5 Gbit/s.

@@ -41,6 +41,7 @@
 #include <sys/sys_domain.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -936,11 +937,13 @@ static int open_utun(void) {
         close(fd);
         return -1;
     }
-    // Room for bursts at gigabit rates (about 8 ms at 1 Gbit/s) without
-    // queueing so much that latency under load grows.
-    int size = 1024 * 1024;
+    // Room for bursts at multi-gigabit rates (about 16 ms at 2 Gbit/s): when
+    // the receive buffer is full utun stops dequeuing, its queue (2048
+    // packets) overflows and TCP takes the drops for congestion. The kernel
+    // counts the mbufs too, so the buffer holds fewer bytes of packets.
+    int size = 4 * 1024 * 1024;
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
-    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
+    while (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size) < 0 && size > 256 * 1024) size /= 2;
     return fd;
 }
 
@@ -1540,35 +1543,89 @@ static void *up_send(void *arg) {
     }
 }
 
-/// Reads utun: the packet lands right after the room for the Ethernet, VLAN,
-/// PPPoE and PPP headers, which are then written in front of it.
+// Batched receive, in libSystem but not in the public headers: one system
+// call returns up to `cnt` datagrams, each with its length in msg_datalen.
+struct msghdr_x {
+    void *msg_name;
+    socklen_t msg_namelen;
+    struct iovec *msg_iov;
+    int msg_iovlen;
+    void *msg_control;
+    socklen_t msg_controllen;
+    int msg_flags;
+    size_t msg_datalen;
+};
+ssize_t recvmsg_x(int s, const struct msghdr_x *msgp, u_int cnt, int flags);
+
+#define UP_BATCH 64
+
+static _Atomic uint64_t up_reads; // system calls on utun, to show the batching
+
+/// Turns the packet read into `frame` (after the room for the headers) into
+/// an Ethernet frame and hands it to its sending thread.
+static void uplink_packet(uint8_t *frame, size_t n, unsigned mask) {
+    size_t header = IP_OFFSET;
+    if (n <= 4 || frame[header - 1] != AF_INET) return; // IPv6 is not negotiated
+    size_t ip_len = n - 4;
+    if (ip_len + 2 > MAX_PPP_PAYLOAD) return;
+    build_header(frame, ac_mac, ETHERTYPE_SESS, CODE_SESS, session_id, (uint16_t)(ip_len + 2));
+    frame[header - 2] = PPP_IP >> 8;
+    frame[header - 1] = PPP_IP & 0xff;
+    size_t len = header + ip_len;
+    if (len < 60) {
+        memset(frame + len, 0, 60 - len);
+        len = 60;
+    }
+    if (up_count == 0) send_data_frame(bpf_fd, frame, len);
+    else up_enqueue(&up[ip_bucket(frame + header, ip_len, mask)], frame, len);
+}
+
+/// Reads utun: each packet lands right after the room for the Ethernet, VLAN,
+/// PPPoE and PPP headers, which are then written in front of it. This single
+/// thread sees every packet sent, so it reads up to UP_BATCH packets per
+/// system call: reading one at a time it could not keep up beyond about
+/// 1 Gbit/s, utun's queue overflowed and TCP took the drops for congestion.
 static void *uplink(void *arg) {
     (void)arg;
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     size_t header = IP_OFFSET;
     unsigned mask = up_count > 0 ? (unsigned)up_count - 1 : 0;
-    uint8_t frame[MAX_FRAME + 64];
+    static uint8_t frames[UP_BATCH][MAX_FRAME + 64];
+    struct iovec iov[UP_BATCH];
+    struct msghdr_x msgs[UP_BATCH];
+    int batched = 1;
     for (;;) {
-        ssize_t n = read(utun_fd, frame + header - 4, MAX_FRAME);
-        if (n < 0) {
+        ssize_t count;
+        if (batched) {
+            memset(msgs, 0, sizeof msgs);
+            for (int i = 0; i < UP_BATCH; i++) {
+                iov[i].iov_base = frames[i] + header - 4;
+                iov[i].iov_len = MAX_FRAME;
+                msgs[i].msg_iov = &iov[i];
+                msgs[i].msg_iovlen = 1;
+            }
+            count = recvmsg_x(utun_fd, msgs, UP_BATCH, 0);
+            if (count < 0 && errno != EINTR) {
+                logmsg("lettura a gruppi da %s non disponibile (%s): leggo un pacchetto alla volta", utun_name,
+                       strerror(errno));
+                batched = 0;
+                continue;
+            }
+        } else {
+            count = read(utun_fd, frames[0] + header - 4, MAX_FRAME);
+        }
+        if (count < 0) {
             if (errno == EINTR) continue;
             logmsg("lettura da %s: %s", utun_name, strerror(errno));
             atomic_store(&data_plane_failed, 1);
             return NULL;
         }
-        if (n <= 4 || frame[header - 1] != AF_INET) continue; // IPv6 is not negotiated
-        size_t ip_len = (size_t)n - 4;
-        if (ip_len + 2 > MAX_PPP_PAYLOAD) continue;
-        build_header(frame, ac_mac, ETHERTYPE_SESS, CODE_SESS, session_id, (uint16_t)(ip_len + 2));
-        frame[header - 2] = PPP_IP >> 8;
-        frame[header - 1] = PPP_IP & 0xff;
-        size_t len = header + ip_len;
-        if (len < 60) {
-            memset(frame + len, 0, 60 - len);
-            len = 60;
+        atomic_fetch_add_explicit(&up_reads, 1, memory_order_relaxed);
+        if (!batched) {
+            uplink_packet(frames[0], (size_t)count, mask);
+            continue;
         }
-        if (up_count == 0) send_data_frame(bpf_fd, frame, len);
-        else up_enqueue(&up[ip_bucket(frame + header, ip_len, mask)], frame, len);
+        for (ssize_t i = 0; i < count; i++) uplink_packet(frames[i], msgs[i].msg_datalen, mask);
     }
 }
 
@@ -1659,9 +1716,15 @@ static int start_data_plane(void) {
     }
     if (result == 0) result = start_thread(count > 1 ? "lettura utun" : "invio", uplink, NULL);
     pthread_sigmask(SIG_SETMASK, &old, NULL);
-    if (result == 0)
-        logmsg("piano dati: %d thread per direzione, segmenti TCP ricevuti %s", count,
-               atomic_load(&merge_disabled) ? "non uniti" : "uniti");
+    if (result == 0) {
+        int rcv = 0, snd = 0;
+        socklen_t len = sizeof rcv;
+        getsockopt(utun_fd, SOL_SOCKET, SO_RCVBUF, &rcv, &len);
+        len = sizeof snd;
+        getsockopt(utun_fd, SOL_SOCKET, SO_SNDBUF, &snd, &len);
+        logmsg("piano dati: %d thread per direzione, segmenti TCP ricevuti %s, buffer %s %d/%d KB", count,
+               atomic_load(&merge_disabled) ? "non uniti" : "uniti", utun_name, rcv / 1024, snd / 1024);
+    }
     return result;
 }
 
@@ -2025,6 +2088,10 @@ static void log_statistics(void) {
                   (unsigned long long)atomic_load(&up_retries), (unsigned long long)atomic_load(&up_dropped));
     int error = atomic_load(&up_last_errno);
     if (error) n += snprintf(line + n, size - (size_t)n, " (%s)", strerror(error));
+    uint64_t reads = atomic_load(&up_reads), sent = atomic_load(&up_packets);
+    if (reads && sent)
+        n += snprintf(line + n, size - (size_t)n, ", %.1f pacchetti per lettura da %s", (double)sent / (double)reads,
+                      utun_name);
     if (up_count > 0)
         n += snprintf(line + n, size - (size_t)n, ", code interne piene %llu volte",
                       (unsigned long long)atomic_load(&up_queue_full));
