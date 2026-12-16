@@ -27,21 +27,72 @@ struct SIPCallerView: View {
     }
 }
 
-// MARK: - Left column: template, account, network
+// MARK: - Left column: template, account, network, registration
 
 private struct SIPAccountColumn: View {
     @Bindable var phone: SIPPhone
 
     var body: some View {
-        Form {
-            templateSection
-            accountSection
-            networkSection
+        VStack(spacing: 0) {
+            Form {
+                templateSection
+                accountSection
+                networkSection
+            }
+            .formStyle(.grouped)
+
+            VStack(alignment: .leading, spacing: 12) {
+                SIPStatusView(phone: phone)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+                registrationActions
+            }
+            .padding([.horizontal, .bottom], 20)
         }
-        .formStyle(.grouped)
     }
 
     private var locked: Bool { phone.registration.isActive }
+
+    private var registrationActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button {
+                    Task { await phone.register() }
+                } label: {
+                    Text("Registra").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!phone.canRegister)
+
+                Button {
+                    Task { await phone.unregister() }
+                } label: {
+                    Text("Deregistra").frame(maxWidth: .infinity)
+                }
+                .disabled(!phone.registration.isActive)
+            }
+            .controlSize(.large)
+
+            if !phone.problems.isEmpty && !phone.registration.isActive {
+                // One line for the empty fields, so the column never scrolls.
+                let missing = phone.missingFields
+                let others = phone.otherProblems
+                VStack(alignment: .leading, spacing: 4) {
+                    if !missing.isEmpty {
+                        Label("Per registrarti \(missing.count == 1 ? "manca" : "mancano"): \(missing.joined(separator: ", ")).",
+                              systemImage: "exclamationmark.circle")
+                    }
+                    ForEach(others, id: \.self) { problem in
+                        Label(problem, systemImage: "exclamationmark.circle")
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 
     private var templateSection: some View {
         Section {
@@ -103,7 +154,7 @@ private struct SIPAccountColumn: View {
         Section {
             TextField("Numero / ID", text: $phone.number, prompt: Text("es. 0612345678"))
                 .autocorrectionDisabled()
-            TextField("Auth ID", text: $phone.authID, prompt: Text("uguale al numero"))
+            TextField("Auth ID", text: $phone.authID, prompt: Text("ID di autenticazione (ID utente SIP)"))
                 .autocorrectionDisabled()
             SecureField("Password", text: $phone.password, prompt: Text("password SIP"))
             TextField("Server SIP", text: $phone.server, prompt: Text("es. voip.provider.it"))
@@ -150,6 +201,8 @@ private struct SIPAccountColumn: View {
         } footer: {
             Text("Va bene qualsiasi connessione: il PPPoE di ONT The Wire, il Wi‑Fi o un cavo. Dietro un router il test usa l’indirizzo pubblico indicato dal server.")
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .disabled(locked)
     }
@@ -174,7 +227,7 @@ private struct SIPAccountColumn: View {
     }
 }
 
-// MARK: - Right column: registration, test calls, log
+// MARK: - Right column: test calls, log, trace
 
 private struct SIPTestColumn: View {
     @Bindable var phone: SIPPhone
@@ -184,13 +237,6 @@ private struct SIPTestColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SIPStatusView(phone: phone)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-
-            registrationActions
-
             Picker("", selection: $navigation.sipTab) {
                 Text("Test").tag(Tab.tests)
                 Text(phone.log.entries.isEmpty ? "Log" : "Log (\(phone.log.entries.count))").tag(Tab.log)
@@ -203,10 +249,15 @@ private struct SIPTestColumn: View {
                 switch navigation.sipTab {
                 case .tests:
                     ScrollView {
-                        VStack(spacing: 14) {
-                            OutgoingCallCard(phone: phone)
-                            IncomingCallCard(phone: phone)
-                            CallReportCard(phone: phone)
+                        // Side by side: the window's minimum width leaves room.
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 14) {
+                                ColumnTitle(text: "Collaudo automatico", systemImage: "checkmark.seal")
+                                SelfTestCard(phone: phone)
+                            }
+                            .frame(minWidth: 360, maxWidth: .infinity)
+                            manualTests
+                                .frame(minWidth: 360, maxWidth: .infinity)
                         }
                     }
                 case .log: LogView(log: phone.log)
@@ -218,38 +269,12 @@ private struct SIPTestColumn: View {
         .padding(16)
     }
 
-    private var registrationActions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button {
-                    Task { await phone.register() }
-                } label: {
-                    Text("Registra").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!phone.canRegister)
-
-                Button {
-                    Task { await phone.unregister() }
-                } label: {
-                    Text("Deregistra").frame(maxWidth: .infinity)
-                }
-                .disabled(!phone.registration.isActive)
-            }
-            .controlSize(.large)
-
-            if !phone.problems.isEmpty && !phone.registration.isActive {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Per registrarti manca:")
-                        .font(.callout.weight(.semibold))
-                    ForEach(phone.problems, id: \.self) { problem in
-                        Label(problem, systemImage: "exclamationmark.circle")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
+    private var manualTests: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ColumnTitle(text: "Collaudo manuale", systemImage: "person.wave.2")
+            OutgoingCallCard(phone: phone)
+            IncomingCallCard(phone: phone)
+            CallReportCard(phone: phone)
         }
     }
 }
@@ -272,6 +297,14 @@ private struct SIPStatusView: View {
                     Text(detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if phone.registration.isRegistered, !phone.otherDevices.isEmpty {
+                    Label("Il numero è registrato anche da \(phone.otherDevices.joined(separator: ", ")): le chiamate in entrata arrivano anche lì e il collaudo può essere preso da quel dispositivo.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -331,6 +364,174 @@ private struct SIPStatusView: View {
     }
 }
 
+/// The automatic acceptance test: one button, two calls (trasmissione, then
+/// ricezione), a downloadable report.
+private struct SelfTestCard: View {
+    @Bindable var phone: SIPPhone
+
+    var body: some View {
+        Card {
+            Text("Due chiamate del trunk al proprio numero, una dopo l’altra: prima il test trasmissione, poi il test ricezione. Il provider deve riportare ogni chiamata al trunk, che risponde da solo e conferma a voce.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Label("Serve un trunk con almeno 2 canali voce: ogni chiamata di prova ne occupa uno in uscita e uno in entrata. Con un solo canale il collaudo automatico non è possibile; usa le prove manuali qui accanto.",
+                  systemImage: "info.circle.fill")
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                TextField("Numero da chiamare", text: $phone.selfTestNumber,
+                          prompt: Text(phone.number.isEmpty ? "numero del trunk" : phone.number))
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(phone.selfTestRunning || !phone.registration.isRegistered)
+                    .help("Lascia vuoto per chiamare il numero dell’account; scrivine un altro se il numero del trunk è diverso dall’ID.")
+                if phone.selfTestRunning {
+                    Button("Interrompi", role: .destructive) { phone.stopSelfTest() }
+                } else {
+                    Button("Avvia collaudo") { phone.startSelfTest() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!phone.canSelfTest)
+                }
+            }
+
+            Toggle("Ascolta sul Mac", isOn: $phone.selfTestListen)
+                .disabled(phone.selfTestRunning || !phone.registration.isRegistered)
+                .help("Riproduce dagli altoparlanti del Mac l’audio delle chiamate di prova, frasi di conferma comprese.")
+
+            Divider()
+            // Always the same rows and room for the verdict, so nothing moves
+            // when the test runs or ends.
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(SIPSelfTest.Phase.allCases, id: \.self) { phase in
+                    CheckRow(title: phase.title, check: phone.selfTest?.check(phase) ?? .waiting,
+                             idle: phone.selfTest == nil)
+                }
+            }
+            ZStack(alignment: .topLeading) {
+                verdictPlaceholder.hidden()
+                if let test = phone.selfTest, !test.running {
+                    verdict(test)
+                } else if !phone.registration.isRegistered {
+                    Text("Disponibile dopo la registrazione.")
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    /// The verdict's size: headline and two lines of summary.
+    private var verdictPlaceholder: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Collaudo non superato", systemImage: "checkmark.seal.fill").font(.headline)
+            Text("Numero\nchiamato").font(.callout)
+        }
+        .padding(.top, 2)
+    }
+
+    private func verdict(_ test: SIPSelfTest) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Label(test.success ? "Collaudo superato" : "Collaudo non superato",
+                      systemImage: test.success ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .font(.headline)
+                    .foregroundStyle(test.success ? .green : .orange)
+                Spacer()
+                Button {
+                    saveReport()
+                } label: {
+                    Label("Scarica report", systemImage: "square.and.arrow.down")
+                }
+                .help("Salva un file di testo con intestazione MANXX Validator, trunk registrato, esito e log di ogni chiamata.")
+            }
+            Text(summary(test))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    private func summary(_ test: SIPSelfTest) -> String {
+        var parts = ["Numero chiamato \(test.number)"]
+        if let codec = test.calls.compactMap(\.codec).first { parts.append("codec \(codec)") }
+        if let duration = test.duration { parts.append(String(format: "durata %.0f s", duration)) }
+        var text = parts.joined(separator: " · ") + "."
+        if let note = test.note { text += " " + note }
+        return text
+    }
+
+    private func saveReport() {
+        guard let report = phone.selfTestReport else { return }
+        let panel = NSSavePanel()
+        panel.title = "Salva il report del collaudo"
+        panel.nameFieldStringValue = phone.selfTestReportName
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try report.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Impossibile salvare il report"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+    }
+}
+
+private struct CheckRow: View {
+    let title: String
+    let check: SIPSelfTest.Check
+    /// No test yet: say so rather than "waiting".
+    var idle = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            icon
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.callout.weight(.medium))
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch check {
+        case .waiting:
+            Image(systemName: "circle").foregroundStyle(.tertiary)
+        case .running:
+            ProgressView().controlSize(.mini)
+        case .passed:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        case .skipped:
+            Image(systemName: "minus.circle").foregroundStyle(.secondary)
+        }
+    }
+
+    private var detail: String? {
+        switch check {
+        case .waiting: idle ? "Non ancora eseguito" : "In attesa"
+        case .running: "Chiamata in corso…"
+        case .passed(let text), .failed(let text): text
+        case .skipped: "Non verificato: il test trasmissione non è riuscito."
+        }
+    }
+}
+
 private struct OutgoingCallCard: View {
     @Bindable var phone: SIPPhone
 
@@ -347,7 +548,7 @@ private struct OutgoingCallCard: View {
             HStack {
                 TextField("Numero da chiamare", text: $phone.destination, prompt: Text("es. il tuo cellulare"))
                     .textFieldStyle(.roundedBorder)
-                    .disabled(!phone.call.isIdle)
+                    .disabled(!phone.call.isIdle || phone.selfTestRunning)
                     .onSubmit { phone.startOutgoingCall() }
                 if inOutgoingCall {
                     Button("Riaggancia", role: .destructive) { phone.hangUp() }
@@ -356,7 +557,7 @@ private struct OutgoingCallCard: View {
                         .disabled(!phone.canCall)
                 }
             }
-            Text("Chi risponde sente due toni e poi la propria voce in eco: così verifichi l’audio in entrambe le direzioni. La chiamata si chiude da sola dopo \(Int(SIPPhone.maxCallDuration)) secondi.")
+            Text("Chi risponde sente «MANXX Validator: test trasmissione OK», poi la propria voce in eco; quando parla sente anche «test ricezione OK». La chiamata si chiude da sola dopo \(Int(SIPPhone.maxCallDuration)) secondi.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -387,7 +588,7 @@ private struct IncomingCallCard: View {
                     Button(phone.call == .waitingIncoming ? "Annulla" : "Riaggancia", role: .destructive) { phone.hangUp() }
                 } else {
                     Button("Attendi chiamata") { phone.waitForIncomingCall() }
-                        .disabled(!phone.registration.isRegistered || !phone.call.isIdle)
+                        .disabled(!phone.registration.isRegistered || !phone.call.isIdle || phone.selfTestRunning)
                 }
             }
         }
@@ -395,7 +596,7 @@ private struct IncomingCallCard: View {
 
     private var hint: String {
         let number = phone.number.isEmpty ? "il numero" : phone.number
-        return "Chiama \(number) da un altro telefono: l’app risponde dopo due squilli con lo stesso test eco."
+        return "Chiama \(number) da un altro telefono: l’app risponde dopo due squilli, ti dice «MANXX Validator: test ricezione OK» e poi ripete in eco la tua voce."
     }
 }
 
@@ -404,17 +605,29 @@ private struct CallReportCard: View {
 
     var body: some View {
         Card(title: "Esito", systemImage: "waveform") {
-            Text(text)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(phone.call.isIdle && phone.report == nil ? .secondary : .primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let report = phone.report, phone.call.isIdle {
-                Label(report.outcome, systemImage: report.success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(report.success ? .green : .orange)
+            // Room for a complete result (seven lines and the outcome) from
+            // the start, so the window does not change when one arrives.
+            ZStack(alignment: .topLeading) {
+                Text(String(repeating: "\n", count: 6))
+                    .font(.system(.body, design: .monospaced))
+                    .hidden()
+                Text(text)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(phone.call.isIdle && phone.report == nil ? .secondary : .primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            ZStack(alignment: .topLeading) {
+                Label("Esito", systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .hidden()
+                if let report = phone.report, phone.call.isIdle {
+                    Label(report.outcome, systemImage: report.success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(report.success ? .green : .orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -436,7 +649,7 @@ private struct CallReportCard: View {
                 lines.append("      Codec  " + (report.codec ?? "—"))
                 lines.append("  Audio RTP  \(report.packetsSent) inviati · \(report.packetsReceived) ricevuti")
                 if let level = report.peakLevel { lines.append(String(format: "    Livello  picco %.0f dBFS", level)) }
-                if let media = report.remoteMedia { lines.append("   Remoto  \(media)") }
+                if let media = report.remoteMedia { lines.append("     Remoto  \(media)") }
             }
             return lines.joined(separator: "\n")
         case .dialing(let peer): return "Chiamata verso \(peer)…"
@@ -505,15 +718,30 @@ private struct SIPTraceView: View {
     }
 }
 
-private struct Card<Content: View>: View {
-    let title: String
+/// Title of a column of cards in the Test tab.
+private struct ColumnTitle: View {
+    let text: String
     let systemImage: String
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .font(.title3.weight(.semibold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Card<Content: View>: View {
+    /// nil: a card under a column title, without its own.
+    var title: String?
+    var systemImage = ""
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
+            if let title {
+                Label(title, systemImage: systemImage)
+                    .font(.headline)
+            }
             content
         }
         .padding(14)

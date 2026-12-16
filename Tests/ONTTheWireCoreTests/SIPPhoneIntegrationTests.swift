@@ -66,6 +66,121 @@ struct SIPPhoneIntegrationTests {
         #expect(provider.unregistered)
     }
 
+    /// Acceptance test: the provider brings the trunk's call to its own
+    /// number back to it, as a bridge (new Call-ID) or as a proxy (same
+    /// Call-ID); the two legs check the audio and hang up by themselves.
+    @Test(arguments: [false, true]) func selfTestCallsItself(sameCallID: Bool) async throws {
+        let provider = try FakeProvider()
+        provider.loopSameCallID = sameCallID
+        let phone = try await registeredPhone(provider)
+        phone.selfTestListen = false
+        #expect(phone.canSelfTest)
+        #expect(phone.selfTestTarget == "0612345678")
+
+        phone.startSelfTest()
+        #expect(phone.selfTestRunning)
+        #expect(!phone.canCall)
+        try await waitUntil(timeout: 20) { !phone.selfTestRunning }
+        let test = try #require(phone.selfTest)
+        #expect(test.success, "\(test)")
+        #expect(test.calls.count == 2)
+        #expect(test.calls.allSatisfy { $0.returnedFrom != nil && $0.codec == RTPCodec.pcma.displayName })
+        #expect(test.calls.allSatisfy { $0.callerReceived > 0 && $0.calleeReceived > 0 })
+        #expect(provider.loopAnswered)
+        let report = try #require(phone.selfTestReport)
+        #expect(report.hasPrefix("MANXX Validator"))
+        #expect(report.contains("COLLAUDO SUPERATO") && report.contains("CHIAMATA 2 — Test ricezione"))
+        #expect(report.contains("INVITE sip:0612345678") && !report.contains("segreta"))
+        #expect(phone.selfTestReportName.hasPrefix("MANXX-Validator-collaudo-0612345678-"))
+        #expect(phone.call.isIdle)
+        #expect(phone.canSelfTest)
+        phone.selfTestNumber = "0612345678"
+        await phone.unregister()
+        // Deregistering resets the acceptance test.
+        #expect(phone.selfTest == nil && phone.selfTestNumber.isEmpty && !phone.canSelfTest)
+    }
+
+    @Test func selfTestReportsBusyTrunk() async throws {
+        let provider = try FakeProvider()
+        provider.loopBusy = true
+        let phone = try await registeredPhone(provider)
+        phone.selfTestListen = false
+        phone.startSelfTest()
+        try await waitUntil(timeout: 10) { !phone.selfTestRunning }
+        let test = try #require(phone.selfTest)
+        #expect(!test.success)
+        guard case .failed(let reason) = test.transmit else {
+            Issue.record("transmit: \(test.transmit)")
+            return
+        }
+        #expect(reason.contains("occupato"))
+        #expect(test.receive == .skipped)
+        #expect(test.calls.count == 1)
+        await phone.unregister()
+    }
+
+    /// A PBX registered on the same number answers the returning call first:
+    /// the provider cancels ours ("Call completed elsewhere") and the trunk's
+    /// call is answered by the PBX.
+    @Test func selfTestAnsweredElsewhere() async throws {
+        let provider = try FakeProvider()
+        provider.otherDevice = "198.51.100.7:5060"
+        provider.loopAnsweredElsewhere = true
+        let phone = try await registeredPhone(provider)
+        #expect(phone.otherDevices == ["198.51.100.7:5060"])
+        phone.selfTestListen = false
+        phone.startSelfTest()
+        try await waitUntil(timeout: 15) { !phone.selfTestRunning }
+        let test = try #require(phone.selfTest)
+        #expect(!test.success)
+        #expect(test.transmit.isPassed, "\(test.transmit)")
+        guard case .failed(let reason) = test.receive else {
+            Issue.record("receive: \(test.receive)")
+            return
+        }
+        #expect(reason.contains("altro dispositivo") && reason.contains("198.51.100.7"))
+        #expect(phone.call.isIdle && phone.canSelfTest)
+        await phone.unregister()
+    }
+
+    /// Number portability not done: the call goes out and rings somewhere
+    /// else, never coming back to the trunk.
+    @Test func selfTestCallNotRoutedHere() async throws {
+        let provider = try FakeProvider()
+        provider.loopNoReturn = true
+        let saved = SIPPhone.selfTestReturnWait
+        SIPPhone.selfTestReturnWait = 1.5
+        defer { SIPPhone.selfTestReturnWait = saved }
+        let phone = try await registeredPhone(provider)
+        phone.selfTestListen = false
+        phone.startSelfTest()
+        try await waitUntil(timeout: 15) { !phone.selfTestRunning }
+        let test = try #require(phone.selfTest)
+        guard case .passed(let sent) = test.transmit, case .failed(let reason) = test.receive else {
+            Issue.record("\(test.transmit) / \(test.receive)")
+            return
+        }
+        #expect(sent.contains("non è tornata"))
+        #expect(reason.contains("portabilità") && reason.contains("180 Ringing"))
+        #expect(test.calls.count == 2 && test.calls.allSatisfy { $0.returnedFrom == nil })
+        #expect(phone.call.isIdle && phone.canSelfTest)
+        await phone.unregister()
+    }
+
+    private func registeredPhone(_ provider: FakeProvider) async throws -> SIPPhone {
+        let phone = SIPPhone(templates: SIPTemplateStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)))
+        phone.number = "0612345678"
+        phone.authID = "auth-0612"
+        phone.password = "segreta"
+        phone.server = "127.0.0.1"
+        phone.portText = String(provider.sipPort)
+        lastPhone = phone
+        await phone.register()
+        try await waitUntil { phone.registration.isRegistered }
+        return phone
+    }
+
     private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
@@ -97,7 +212,25 @@ private final class FakeProvider: @unchecked Sendable {
         var contact: UDPEndpoint?
         var incomingOK: SIPMessage?
         var phoneRTP: UDPEndpoint?
+        // Acceptance test: the trunk's call to itself (A leg) and the call
+        // brought back to it (B leg).
+        var loopInvite: SIPMessage?
+        var loopSource: UDPEndpoint?
+        var loopOK: SIPMessage?
+        var loopAnswered = false
     }
+
+    /// Acceptance test: answer the trunk's call to itself with 486.
+    var loopBusy = false
+    /// Another device on the same number, listed in the REGISTER 200 OK.
+    var otherDevice: String?
+    /// Acceptance test: that device answers the returning call first.
+    var loopAnsweredElsewhere = false
+    /// Acceptance test: the number rings elsewhere and never comes back.
+    var loopNoReturn = false
+    /// Acceptance test: keep the caller's Call-ID on the B leg, like a proxy.
+    var loopSameCallID = false
+    var loopAnswered: Bool { state.withLock { $0.loopAnswered } }
 
     var sipPort: UInt16 { sip.localPort }
     var registeredAuthUser: String? { state.withLock { $0.registeredAuthUser } }
@@ -151,29 +284,55 @@ private final class FakeProvider: @unchecked Sendable {
                     }
                 }
             }
-            reply(message, 200, "OK", from: from, extra: [("Contact", "\(contact);expires=\(expires == "0" ? "0" : "120")")])
+            var contacts = [("Contact", "\(contact);expires=\(expires == "0" ? "0" : "120")")]
+            if let otherDevice { contacts.append(("Contact", "<sip:pbx@\(otherDevice);rinstance=1>;expires=90")) }
+            reply(message, 200, "OK", from: from, extra: contacts)
         case "INVITE":
             guard message.header("Proxy-Authorization") != nil else {
                 reply(message, 407, "Proxy Authentication Required", from: from, toTag: "p1",
                       extra: [("Proxy-Authenticate", "Digest realm=\"fake\", nonce=\"\(nonce)\"")])
                 return
             }
-            state.withLock { $0.invitedNumber = message.requestURI.flatMap(SIPHeader.user(in:)) }
+            let number = message.requestURI.flatMap(SIPHeader.user(in:))
+            state.withLock { $0.invitedNumber = number }
             reply(message, 100, "Trying", from: from)
+            if number == "0612345678" {
+                callBack(message, from: from)
+                return
+            }
             reply(message, 180, "Ringing", from: from, toTag: "callee")
             let sdp = SDPMedia.describe(address: "127.0.0.1", port: Int(rtp.localPort), codecs: [.pcma], sessionID: 9)
             reply(message, 200, "OK", from: from, toTag: "callee",
                   extra: [("Contact", "<sip:3331234567@127.0.0.1:\(sip.localPort)>"), ("Content-Type", "application/sdp")],
                   body: Data(sdp.utf8))
+        case "CANCEL":
+            reply(message, 200, "OK", from: from)
+            if let invite = state.withLock({ $0.loopInvite }), invite.topBranch == message.topBranch {
+                reply(invite, 487, "Request Terminated", from: from, toTag: "elsewhere")
+            }
         case "BYE":
             state.withLock { $0.byeReceived = true }
             reply(message, 200, "OK", from: from)
+            // The trunk hung up its call to itself: hang up the B leg too.
+            if SIPHeader.parameter("tag", in: message.header("To") ?? "") == "b2bA",
+               let ok = state.withLock({ $0.loopOK }), let contact = state.withLock({ $0.contact }) {
+                let bye = SIPMessage(.request(method: "BYE", uri: "sip:0612345678@\(contact)"), headers: [
+                    ("Via", "SIP/2.0/UDP 127.0.0.1:\(sip.localPort);branch=z9hG4bKloopbye"),
+                    ("From", ok.header("From") ?? ""), ("To", ok.header("To") ?? ""),
+                    ("Call-ID", ok.header("Call-ID") ?? ""), ("CSeq", "2 BYE"),
+                ])
+                sip.send(bye.serialized(), to: contact)
+            }
         default:
             break
         }
     }
 
     private func handleResponse(_ code: Int, _ message: SIPMessage, from: UDPEndpoint) {
+        if message.header("From").flatMap({ SIPHeader.parameter("tag", in: $0) }) == "b2b" {
+            loopResponse(code, message, from: from)
+            return
+        }
         guard message.header("Call-ID") == incomingCallID, message.cseq?.method == "INVITE", code == 200 else { return }
         let media = SDPMedia.parse(message.bodyText)
         state.withLock {
@@ -198,6 +357,77 @@ private final class FakeProvider: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// The trunk called its own number: call its registered contact (B leg)
+    /// with the caller's media, so the two legs talk directly.
+    private func callBack(_ invite: SIPMessage, from: UDPEndpoint) {
+        if loopBusy {
+            reply(invite, 486, "Busy Here", from: from, toTag: "busy")
+            return
+        }
+        if loopNoReturn {
+            state.withLock {
+                $0.loopInvite = invite
+                $0.loopSource = from
+            }
+            reply(invite, 180, "Ringing", from: from, toTag: "elsewhere")
+            return
+        }
+        guard let contact = state.withLock({ $0.contact }) else { return }
+        state.withLock {
+            $0.loopInvite = invite
+            $0.loopSource = from
+        }
+        let callID = loopSameCallID ? (invite.header("Call-ID") ?? "") : "loop-b@127.0.0.1"
+        let b = SIPMessage(.request(method: "INVITE", uri: "sip:0612345678@\(contact)"), headers: [
+            ("Via", "SIP/2.0/UDP 127.0.0.1:\(sip.localPort);branch=z9hG4bKloop1"),
+            ("Max-Forwards", "70"),
+            ("From", "<sip:0612345678@fake>;tag=b2b"),
+            ("To", "<sip:0612345678@fake>"),
+            ("Call-ID", callID), ("CSeq", "1 INVITE"),
+            ("Contact", "<sip:provider@127.0.0.1:\(sip.localPort)>"),
+            ("Content-Type", "application/sdp"),
+        ], body: invite.body)
+        sip.send(b.serialized(), to: contact)
+    }
+
+    private func loopResponse(_ code: Int, _ message: SIPMessage, from: UDPEndpoint) {
+        guard message.cseq?.method == "INVITE",
+              let invite = state.withLock({ $0.loopInvite }), let source = state.withLock({ $0.loopSource }) else { return }
+        if code == 180 {
+            reply(invite, 180, "Ringing", from: source, toTag: "b2bA")
+            if loopAnsweredElsewhere, let contact = state.withLock({ $0.contact }) {
+                // The PBX answered: withdraw the B leg, connect the A leg to the PBX (our echo).
+                let cancel = SIPMessage(.request(method: "CANCEL", uri: "sip:0612345678@\(contact)"), headers: [
+                    ("Via", "SIP/2.0/UDP 127.0.0.1:\(sip.localPort);branch=z9hG4bKloop1"),
+                    ("From", "<sip:0612345678@fake>;tag=b2b"), ("To", "<sip:0612345678@fake>"),
+                    ("Call-ID", message.header("Call-ID") ?? ""), ("CSeq", "1 CANCEL"),
+                    ("Reason", "SIP ;cause=200 ;text=\"Call completed elsewhere\""),
+                ])
+                sip.send(cancel.serialized(), to: contact)
+                let sdp = SDPMedia.describe(address: "127.0.0.1", port: Int(rtp.localPort), codecs: [.pcma], sessionID: 7)
+                reply(invite, 200, "OK", from: source, toTag: "b2bA",
+                      extra: [("Contact", "<sip:pbx@127.0.0.1:\(sip.localPort)>"), ("Content-Type", "application/sdp")],
+                      body: Data(sdp.utf8))
+            }
+            return
+        }
+        guard code == 200 else { return }
+        var ack = SIPMessage(.request(method: "ACK", uri: "sip:0612345678@\(from)"), headers: [
+            ("Via", "SIP/2.0/UDP 127.0.0.1:\(sip.localPort);branch=z9hG4bKloopack"),
+            ("From", message.header("From") ?? ""), ("To", message.header("To") ?? ""),
+            ("Call-ID", message.header("Call-ID") ?? ""), ("CSeq", "1 ACK"),
+        ])
+        ack.removeHeader("Content-Type")
+        sip.send(ack.serialized(), to: from)
+        state.withLock {
+            $0.loopOK = message
+            $0.loopAnswered = true
+        }
+        reply(invite, 200, "OK", from: source, toTag: "b2bA",
+              extra: [("Contact", "<sip:provider@127.0.0.1:\(sip.localPort)>"), ("Content-Type", "application/sdp")],
+              body: message.body)
     }
 
     func callPhone() {

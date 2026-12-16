@@ -162,7 +162,7 @@ Da qui puoi copiare tutto il log per allegarlo a una segnalazione. Le credenzial
 
 ## 12. SIP Caller
 
-La sezione **SIP Caller** (in alto nella barra della finestra, accanto a **Connessione PPPoE**) verifica che un numero VoIP funzioni davvero: si registra sul server SIP del provider, chiama un numero e risponde a una chiamata, controllando l'audio in entrambe le direzioni. È sempre disponibile e non richiede la sessione PPPoE.
+La sezione **SIP Caller** (in alto nella barra della finestra, accanto a **Connessione PPPoE**) verifica che un numero VoIP funzioni davvero: si registra sul server SIP del provider e, con un solo tasto, fa il collaudo automatico (il trunk chiama sé stesso e si risponde); in alternativa chiama un numero o risponde a una chiamata, controllando l'audio in entrambe le direzioni. È sempre disponibile e non richiede la sessione PPPoE.
 
 ### Template 3CX
 
@@ -197,19 +197,50 @@ Dietro un router (Wi‑Fi o cavo di casa), l'app ricava l'indirizzo pubblico dal
 
 Premi **Registra**. Lo stato in alto diventa **Registrato** con la rete usata e l'intervallo di rinnovo; l'app rinnova la registrazione da sola. Sul server l'app compare come **MANXX Validator** seguito dalla versione (ad esempio `MANXX Validator 0.2.0`): è il nome che vedi nei pannelli del provider che mostrano il dispositivo registrato, come l'advisor di WiC. **Deregistra** cancella la registrazione dal server (anche alla chiusura dell'app).
 
+### Collaudo automatico
+
+Il riquadro **Collaudo automatico**, in cima alla scheda **Test**, verifica la linea senza nessuno al telefono. Con il trunk registrato premi **Avvia collaudo**: l'app fa **due chiamate** del trunk verso il proprio numero, una dopo l'altra. Il provider deve riportare ogni chiamata al trunk, che risponde da solo.
+
+1. **Test trasmissione**: la prima chiamata deve essere accettata e instradata dal provider. Quando torna al trunk, l'app verifica che l'audio inviato arrivi e la chiamata risponde «**MANXX Validator: test trasmissione OK**». Bollino verde. Se il provider accetta la chiamata ma questa va altrove (squilla su un altro operatore o risponde un altro dispositivo), la trasmissione è comunque riuscita: la frase la pronuncia il Mac e l'esito spiega dove è finita la chiamata. Se il provider la rifiuta, bollino rosso con il motivo.
+2. **Test ricezione**: parte solo dopo la fine della prima frase. La seconda chiamata deve arrivare **a questo trunk**, ed è il punto delicato di una portabilità del numero. L'app verifica l'audio nei due sensi e la chiamata risponde «**MANXX Validator: test ricezione OK**». Se la chiamata non arriva entro 15 secondi, bollino rosso: il numero non è instradato su questo trunk, probabilmente perché la portabilità non è ancora completata e il numero è ancora attestato sull'operatore precedente, oppure per un instradamento in ingresso errato presso il nuovo operatore.
+
+Se il test trasmissione fallisce, il test ricezione non viene fatto.
+
+> **Servono almeno 2 canali voce.** Ogni chiamata di prova occupa un canale in uscita e uno in entrata. Su un trunk con **un solo canale** il collaudo automatico non è possibile: la chiamata di ritorno trova la linea occupata e il test trasmissione fallisce con «occupato (486)». In quel caso usa le prove manuali (**Chiama** e **Attendi chiamata**). Il riquadro lo ricorda con un avviso fisso.
+
+Ogni chiamata occupa i 2 canali per pochi secondi; se la tariffa non è flat, il provider addebita due chiamate brevi verso il numero del trunk.
+
+Se il numero è registrato anche da un altro dispositivo (ad esempio il centralino del cliente), lo stato della registrazione lo segnala in arancione con il suo indirizzo: il provider fa squillare tutti i dispositivi registrati e la chiamata del collaudo può essere presa da quello. Deregistra o spegni l'altro dispositivo per la durata del collaudo.
+
+- **Numero da chiamare**: vuoto chiama il numero dell'account. Scrivine un altro se il numero del trunk (il DID) è diverso dall'ID usato per registrarsi.
+- **Ascolta sul Mac** (attiva di default): riproduce dagli altoparlanti l'audio delle chiamate di prova, frasi comprese. Toglila se vuoi solo l'esito.
+- **Interrompi** chiude subito le chiamate.
+- Con **Deregistra** (o se la registrazione si interrompe) il collaudo si azzera: esiti e numero spariscono e il riquadro resta disattivato fino alla registrazione successiva.
+- **Scarica report**, a collaudo finito, salva un file di testo con intestazione **MANXX Validator** e versione, i dati del trunk registrato (numero, server, rete e indirizzi, altri dispositivi sullo stesso numero), l'esito dei due test e, per ogni chiamata, le risposte del provider, i pacchetti audio, il log e la traccia SIP completa (password e risposte digest escluse).
+
+Esiti tipici:
+
+| Esito | Causa probabile |
+| --- | --- |
+| **Il provider ha risposto occupato (486)** | Il trunk ha un solo canale voce (o uno solo libero), oppure il provider non accetta chiamate verso il proprio numero: usa le prove manuali |
+| **Il numero … non è instradato su questo trunk** | La chiamata esce ma la rete non la consegna qui: portabilità non completata o instradamento in ingresso errato |
+| **Ha risposto un altro dispositivo registrato sullo stesso numero** | Sul numero è registrato anche un centralino o un telefono: deregistralo e ripeti |
+| **Ha risposto un altro sistema** | La chiamata è finita in segreteria, su un risponditore o in un inoltro |
+| **Chiamata a posto, ma l'audio … non arriva** | Audio bloccato in quel senso: firewall, NAT o SIP ALG del router |
+
 ### Chiamata in uscita
 
-Scrivi il numero da chiamare (ad esempio il tuo cellulare) e premi **Chiama**. Quando rispondi senti **due toni** e poi **la tua voce in eco**: se ti senti, l'audio passa in entrambe le direzioni. La chiamata si chiude da sola dopo 60 secondi, oppure con **Riaggancia**. Se nessuno risponde entro 60 secondi la chiamata viene annullata.
+Scrivi il numero da chiamare (ad esempio il tuo cellulare) e premi **Chiama**. Quando rispondi senti «**MANXX Validator: test trasmissione OK**» e poi **la tua voce in eco**; la prima volta che parli senti anche «**test ricezione OK**»: l'audio passa in entrambe le direzioni. La chiamata si chiude da sola dopo 60 secondi, oppure con **Riaggancia**. Se nessuno risponde entro 60 secondi la chiamata viene annullata.
 
 ### Chiamata in entrata
 
-Premi **Attendi chiamata** e chiama il numero della linea da un altro telefono. L'app risponde dopo circa due secondi con lo stesso test eco. L'attesa dura al massimo 3 minuti.
+Premi **Attendi chiamata** e chiama il numero della linea da un altro telefono. L'app risponde dopo circa due secondi, ti dice «**MANXX Validator: test ricezione OK**» e poi ripete in eco la tua voce. L'attesa dura al massimo 3 minuti.
 
 ### Esito
 
 Al termine di ogni prova il riquadro **Esito** mostra direzione, risposta, durata, codec (G.711 A-law o µ-law), pacchetti audio RTP inviati e ricevuti, livello di picco ricevuto e indirizzo remoto dell'audio. Se la chiamata è stata risposta ma **nessun pacchetto audio** è arrivato, l'esito lo segnala: di solito è un firewall o un NAT che blocca l'RTP.
 
-La scheda **Test** (quella iniziale) contiene le chiamate di prova e l'esito; **Log** riassume le prove; **Traccia SIP** mostra i messaggi SIP completi (copiabili), con le risposte digest nascoste.
+La scheda **Test** (quella iniziale) contiene il collaudo automatico, le chiamate di prova manuali e il loro esito; **Log** riassume le prove; **Traccia SIP** mostra i messaggi SIP completi (copiabili), con le risposte digest nascoste.
 
 ### Messaggi del SIP Caller
 

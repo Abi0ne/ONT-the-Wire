@@ -1,5 +1,17 @@
 # Novità
 
+## Non rilasciata
+
+- **SIP Caller, collaudo automatico**: un tasto, **Avvia collaudo**, verifica la linea senza nessuno al telefono con due chiamate del trunk al proprio numero. Prima il **test trasmissione**, poi il **test ricezione**, ognuno con bollino verde o rosso e il motivo; a ogni test superato si sente «MANXX Validator: test trasmissione OK» o «test ricezione OK». Se la chiamata non torna al trunk, l'esito indica che il numero non è instradato qui (ad esempio portabilità non ancora completata). Richiede un trunk con almeno 2 canali voce: il riquadro lo segnala, e con un solo canale l'esito «occupato» rimanda alle prove manuali.
+- **Report del collaudo**: con **Scarica report** si salva un file di testo con intestazione MANXX Validator e versione, il trunk registrato, l'esito e log e traccia SIP di ogni chiamata.
+- L'audio delle prove si ascolta sul Mac (**Ascolta sul Mac**, attiva di default).
+- Se lo stesso numero è registrato anche da un altro dispositivo (ad esempio un centralino), il SIP Caller lo segnala: le chiamate in entrata, collaudo compreso, possono essere prese da quel dispositivo.
+- Dietro NAT la registrazione non lascia più sul server l'indirizzo privato del Mac, che riceveva una copia di ogni chiamata in entrata.
+- Nelle chiamate di prova manuali, al posto dei due toni: chiamando, chi risponde sente «MANXX Validator: test trasmissione OK», poi la propria voce in eco e, quando parla, «test ricezione OK»; in attesa di chiamata, chi chiama il trunk sente «MANXX Validator: test ricezione OK» e poi l'eco.
+- Il collaudo si azzera e si disattiva quando il trunk viene deregistrato.
+- Il campo **Auth ID** suggerisce «ID di autenticazione (ID utente SIP)».
+- La finestra si apre più grande (1280×800, o quanto lo schermo consente) e la scheda **Test** del SIP Caller mette il collaudo accanto alle prove manuali: tutto entra senza scorrere, con lo spazio per gli esiti già riservato.
+
 ## 0.3.1 — 11 novembre 2026
 
 - **PPPoE su più core**: il traffico della sessione è diviso per connessione su più thread per direzione (4 sui Mac con almeno 5 core ad alte prestazioni), così nessun thread dell'app fa da collo di bottiglia sulle linee a 2,5 Gbit/s.

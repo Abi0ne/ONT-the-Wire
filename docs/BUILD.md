@@ -29,6 +29,7 @@ scripts/
   build-app.sh         crea build/ONT The Wire.app
   test.sh              test unitari
   make-icon.swift      disegna l'icona
+  make-voice.swift     registra le frasi del SIP Caller (voce Alice) in Sources/ONTTheWireCore/SIP/VoicePrompts.swift
   make-dmg.sh          immagine disco per l'installazione manuale
   make-release.sh      zip firmato + dmg in build/release/
   update-signing.swift chiavi e firme Ed25519

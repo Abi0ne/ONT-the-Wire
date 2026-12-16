@@ -9,10 +9,13 @@ struct ONTTheWireApp: App {
     var body: some Scene {
         Window("ONT The Wire", id: "main") {
             RootView(controller: appDelegate.controller, phone: appDelegate.phone, navigation: appDelegate.navigation)
-                .frame(minWidth: 960, minHeight: 600)
+                // The SIP Caller's two test columns need this width.
+                .frame(minWidth: 1180, minHeight: 640)
                 .updateAlert(appDelegate.updater, controller: appDelegate.controller)
         }
-        .defaultSize(width: 1000, height: 615)
+        // Room for every card of the SIP Caller, results included, on a 13"
+        // laptop screen.
+        .defaultSize(AppDelegate.preferredWindowSize)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
@@ -93,6 +96,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Every launch: a newer signed release is downloaded in the background
         // and offered once it is ready.
         Task { await updater.check(userInitiated: false) }
+        // macOS restores the size the window had when it was closed, maybe
+        // from a version with less to show: grow it to the default if smaller.
+        DispatchQueue.main.async { Self.growMainWindow() }
+    }
+
+    static let preferredWindowSize = CGSize(width: 1280, height: 860)
+
+    private static func growMainWindow() {
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }),
+              let screen = window.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        var frame = window.frame
+        let width = min(max(frame.width, preferredWindowSize.width), visible.width)
+        let height = min(max(frame.height, preferredWindowSize.height), visible.height)
+        guard width > frame.width || height > frame.height else { return }
+        // Keep the top-left corner, but stay on screen.
+        frame.origin.y += frame.height - height
+        frame.size = CGSize(width: width, height: height)
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - height)
+        window.setFrame(frame, display: true, animate: false)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -101,7 +101,9 @@ Il supervisore di una singola sessione.
 | `SIP/SIPTemplate.swift`, `SIP/SIPTemplateStore.swift` | Lettura dei template 3CX (`gateway-template`, tipo `provider`) e copie importate |
 | `SIP/SIPPhone.swift` | User agent SIP su UDP: registrazione, chiamate di prova, transazioni e dialoghi |
 | `SIP/SIPMessage.swift`, `SIP/SIPDigest.swift`, `SIP/SDP.swift` | Messaggi SIP, autenticazione digest (MD5/SHA-256), SDP |
-| `SIP/RTPStream.swift`, `SIP/G711.swift` | Audio RTP del test eco, codifica G.711 |
+| `SIP/RTPStream.swift`, `SIP/G711.swift` | Audio RTP: test eco, segnali e frasi del collaudo, codifica G.711 |
+| `SIP/VoicePrompt.swift`, `SIP/VoicePrompts.swift` | Frasi «test trasmissione/ricezione OK» in µ-law 8 kHz, generate da `scripts/make-voice.swift` con la voce Alice di macOS |
+| `SIP/AudioMonitor.swift` | Ascolto sul Mac del collaudo (AVAudioEngine, solo uscita) |
 | `SIP/UDPSocket.swift` | Socket UDP legati a un'interfaccia (`IP_BOUND_IF`), elenco delle reti |
 
 ## Test di velocità
@@ -126,8 +128,15 @@ Il supervisore di una singola sessione.
 - **Ritrasmissioni**: timer RFC 3261 (T1 500 ms raddoppiato, 4 s per le non-INVITE, timeout 32 s). Il 200 OK di una chiamata in entrata viene ritrasmesso fino all'ACK.
 - **Autenticazione**: a un 401/407 la richiesta viene ripetuta una volta con `Authorization`/`Proxy-Authorization` digest (MD5, MD5-sess, SHA-256, qop `auth`).
 - **NAT**: se `received`/`rport` del Via nel 200 OK del REGISTER differiscono dall'indirizzo locale, il Contact (e l'SDP) passa all'indirizzo pubblico e la registrazione viene ripetuta. Poi parte un keep-alive CRLF ogni 25 s. L'RTP è simmetrico: l'audio va all'indirizzo da cui arrivano i pacchetti.
-- **Audio**: G.711 A-law o µ-law (`telephone-event` offerto), 20 ms per pacchetto. Due toni a 1 kHz, poi eco dei pacchetti ricevuti (al massimo 0,5 s in coda). Si contano i pacchetti e il picco in dBFS.
-- **Limiti**: niente TCP/TLS, SRTP, G.729, STUN o IPv6; la chiamata di prova dura al massimo 60 s.
+- **Audio**: G.711 A-law o µ-law (`telephone-event` offerto), 20 ms per pacchetto. Nelle prove manuali: «test trasmissione OK», poi eco dei pacchetti ricevuti (al massimo 0,5 s in coda); quando l'altra parte parla (200 ms sopra circa -40 dBFS) una volta «test ricezione OK». Si contano i pacchetti e il picco in dBFS.
+- **Collaudo automatico**: due chiamate del trunk al proprio numero, in sequenza (`SIPSelfTest`, fasi trasmissione e ricezione). Durante ognuna il primo INVITE che arriva è la chiamata riportata dal provider e viene risposto dopo 0,5 s. Le chiamate convivono (`calls`), e se il provider fa da proxy invece che da ponte hanno lo stesso Call-ID: le richieste nel dialogo si attribuiscono con il nostro tag nel To. Audio: la chiamata in uscita manda toni a 1 kHz (200 ms sì, 100 ms no) finché non riconosce la risposta; quella in entrata, riconosciuti i toni, risponde con 1,5 kHz e la frase della fase («test trasmissione OK» o «test ricezione OK»), poi si chiude tutto. Una sola frase per chiamata: le voci non si sovrappongono. Il riconoscimento usa Goertzel su ogni pacchetto (quota dell'energia sulla frequenza > 0,5 per 3 pacchetti di fila): i toni passano anche transcodifiche (G.729) che una frase non supererebbe intatta, e i test verificano che le frasi non sembrino mai un tono.
+  - *Trasmissione* superata quando la chiamata in entrata sente i toni; se la chiamata non torna entro 15 s ma il provider l'ha instradata (180/183) o ha risposto qualcun altro, è superata lo stesso e la frase la dice il Mac.
+  - *Ricezione* superata quando anche la chiamata in uscita sente la risposta; fallita se la chiamata non torna entro 15 s o se ha risposto un altro dispositivo (CANCEL con `Reason: SIP ;cause=200`, oppure 200 OK senza la nostra risposta).
+  - Limiti: 10 s per l'audio dopo la risposta, 30 s per chiamata. Esiti specifici per 486 (canali o chiamate verso sé stessi), 482/483 (loop), 404/480/484/604 nella ricezione (numero non instradato qui).
+  - *Report*: per ogni chiamata si raccolgono risposte del provider, pacchetti RTP delle due parti, righe di log e la traccia SIP (già senza segreti); `selfTestReport` li mette in un testo con intestazione `MANXX Validator <versione>` e dati del trunk registrato.
+- **Registrazione**: se la prima registrazione rivela il NAT, quella successiva con l'indirizzo pubblico cancella dal registrar il Contact privato (`;expires=0`), che altrimenti riceverebbe una copia di ogni chiamata in entrata. I Contact del 200 OK che non sono nostri vengono mostrati come altri dispositivi sullo stesso numero.
+- **Ascolto**: l'audio ricevuto dalle due chiamate del collaudo va in due canali a 8 kHz (150 ms di prebuffer, al massimo 1 s in coda) miscelati da un `AVAudioSourceNode`; nessun microfono.
+- **Limiti**: niente TCP/TLS, SRTP, G.729, STUN o IPv6; la chiamata di prova dura al massimo 60 s; il collaudo richiede che il trunk abbia due canali liberi e che il provider gli consegni le chiamate verso il proprio numero.
 
 ## Stati della connessione
 
