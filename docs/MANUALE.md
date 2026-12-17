@@ -77,7 +77,7 @@ Se annulli la richiesta l'app resta utilizzabile e l'autorizzazione verrà chies
 2. Collega il cavo dalla **porta LAN dell'ONT** (spesso "LAN1" o "GE1") all'adattatore.
 3. Accendi l'ONT e aspetta che il LED **PON** o fibra sia acceso fisso. Se il LED **LOS** è rosso, la fibra non arriva e il PPPoE non può funzionare.
 
-L'app si accorge da sola quando colleghi o scolleghi un adattatore. Se l'elenco non si aggiorna, premi ⟳ accanto a "Adattatore Ethernet".
+Nell'elenco compaiono solo gli adattatori con il cavo collegato e il link attivo: le porte senza cavo e le interfacce Ethernet virtuali di macOS non vengono proposte. Se c'è un solo adattatore attivo e non ne hai ancora scelto uno, viene selezionato da solo. L'app si accorge da sola quando colleghi o scolleghi un cavo o un adattatore; se l'elenco non si aggiorna, premi ⟳ accanto a "Adattatore Ethernet".
 
 ## 6. Configurazione
 

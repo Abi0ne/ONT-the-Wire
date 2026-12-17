@@ -35,6 +35,12 @@ public final class InterfaceCatalog {
         return interfaces.first { $0.bsdName == bsdName }
     }
 
+    /// The adapters worth offering: those with a cable plugged in and a live
+    /// link, plus the one already chosen so it doesn't vanish when its link drops.
+    public func choices(keeping selected: String?) -> [EthernetInterface] {
+        interfaces.filter { $0.linkActive || $0.bsdName == selected }
+    }
+
     public func refresh() {
         let previous = Dictionary(uniqueKeysWithValues: interfaces.map { ($0.bsdName, $0.linkActive) })
         let physical = SCVLANInterfaceCopyAvailablePhysicalInterfaces() as? [SCNetworkInterface] ?? []

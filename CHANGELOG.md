@@ -1,5 +1,10 @@
 # Novità
 
+## 0.4.1 — 17 dicembre 2026
+
+- **Connessione PPPoE**: l'elenco degli adattatori mostra solo quelli con il cavo collegato e il link attivo. Non compaiono più le porte Thunderbolt o USB senza cavo né le interfacce Ethernet virtuali di macOS (ad esempio en4, en5, en6 sempre inattive). L'adattatore già scelto resta in elenco con la nota «cavo scollegato» se il link cade.
+- Se c'è un solo adattatore con il link attivo e non ne è stato scelto nessuno, viene selezionato da solo.
+
 ## 0.4.0 — 16 dicembre 2026
 
 - **SIP Caller, collaudo automatico**: un tasto, **Avvia collaudo**, verifica la linea senza nessuno al telefono con due chiamate del trunk al proprio numero. Prima il **test trasmissione**, poi il **test ricezione**, ognuno con bollino verde o rosso e il motivo; a ogni test superato si sente «MANXX Validator: test trasmissione OK» o «test ricezione OK». Se la chiamata non torna al trunk, l'esito indica che il numero non è instradato qui (ad esempio portabilità non ancora completata). Richiede un trunk con almeno 2 canali voce: il riquadro lo segnala, e con un solo canale l'esito «occupato» rimanda alle prove manuali.

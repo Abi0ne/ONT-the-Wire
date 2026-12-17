@@ -40,14 +40,17 @@ private struct SettingsColumn: View {
 
     private var adapterSection: some View {
         Section {
-            if controller.catalog.interfaces.isEmpty {
-                Label("Nessun adattatore Ethernet collegato.", systemImage: "cable.connector.slash")
+            let choices = controller.catalog.choices(keeping: controller.settings.interfaceBSDName)
+            if choices.isEmpty {
+                Label("Nessun adattatore Ethernet con il cavo collegato.", systemImage: "cable.connector.slash")
                     .foregroundStyle(.secondary)
             } else {
                 Picker("Adattatore", selection: $controller.settings.interfaceBSDName) {
                     Text("Seleziona…").tag(String?.none)
-                    ForEach(controller.catalog.interfaces) { iface in
-                        Text("\(iface.displayName) (\(iface.bsdName))")
+                    ForEach(choices) { iface in
+                        Text(iface.linkActive
+                             ? "\(iface.displayName) (\(iface.bsdName))"
+                             : "\(iface.displayName) (\(iface.bsdName)) — cavo scollegato")
                             .tag(Optional(iface.bsdName))
                     }
                 }
@@ -70,9 +73,18 @@ private struct SettingsColumn: View {
                 .help("Aggiorna l’elenco degli adattatori")
             }
         } footer: {
-            Text("L’adattatore collegato con un cavo alla porta LAN dell’ONT.")
+            Text("L’adattatore collegato con un cavo alla porta LAN dell’ONT. Sono elencati solo gli adattatori con il link attivo.")
                 .foregroundStyle(.secondary)
         }
+        .onAppear(perform: selectOnlyActiveAdapter)
+        .onChange(of: controller.catalog.interfaces) { _, _ in selectOnlyActiveAdapter() }
+    }
+
+    /// With nothing chosen yet and exactly one adapter with a live link, pick it.
+    private func selectOnlyActiveAdapter() {
+        guard !inputsLocked, controller.settings.interfaceBSDName == nil else { return }
+        let active = controller.catalog.interfaces.filter(\.linkActive)
+        if active.count == 1 { controller.settings.interfaceBSDName = active[0].bsdName }
     }
 
     private var vlanSection: some View {
